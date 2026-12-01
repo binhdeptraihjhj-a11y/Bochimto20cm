@@ -187,6 +187,35 @@
     let isRegister = false;
     let activeReelBonus = 1.0;
 
+    function setAuthMessage(msg, isError = true) {
+      authMsg.style.color = isError ? '#f87171' : '#4ade80';
+      authMsg.innerText = msg;
+    }
+
+    async function refreshPlayerData() {
+      const [profRes, rodsRes, baitsRes, uRodsRes, uBaitsRes] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', currentUser.id).single(),
+        supabase.from('fishing_rods').select('*').order('price', { ascending: true }),
+        supabase.from('fishing_baits').select('*').order('price', { ascending: true }),
+        supabase.from('user_rods').select('rod_id').eq('user_id', currentUser.id),
+        supabase.from('user_baits').select('bait_id, quantity').eq('user_id', currentUser.id)
+      ]);
+      if (profRes.data) currentProfile = profRes.data;
+      rodsCatalog = rodsRes.data || [];
+      baitsCatalog = baitsRes.data || [];
+      ownedRodIds = new Set((uRodsRes.data || []).map(r => r.rod_id));
+      baitQtyMap = new Map((uBaitsRes.data || []).map(b => [b.bait_id, b.quantity]));
+      renderProfileHUD();
+      renderShop();
+    }
+
+    async function runGearRpc(fnName, params) {
+      const { data, error } = await supabase.rpc(fnName, params);
+      if (error) { alert(error.message); return; }
+      if (data?.profile) currentProfile = data.profile;
+      await refreshPlayerData();
+    }
+
     // --- AUTH ---
     document.getElementById('toggle-auth').onclick = () => {
       isRegister = !isRegister;
@@ -194,7 +223,7 @@
       document.getElementById('username').style.display = isRegister ? 'block' : 'none';
       document.getElementById('auth-submit').innerText = isRegister ? 'Đăng Ký' : 'Đăng Nhập';
       document.getElementById('toggle-auth').innerText = isRegister ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký ngay';
-      authMsg.innerText = '';
+      setAuthMessage('', false);
     };
 
     document.getElementById('auth-submit').onclick = async () => {
@@ -204,13 +233,11 @@
         const password = document.getElementById('password').value;
 
         if (!email || !password) {
-          authMsg.style.color = '#f87171';
-          authMsg.innerText = 'Vui lòng nhập Email và Mật khẩu!';
+          setAuthMessage('Vui lòng nhập Email và Mật khẩu!');
           return;
         }
-
+        setAuthMessage('Đang xử lý...', false);
         authMsg.style.color = '#38bdf8';
-        authMsg.innerText = 'Đang xử lý...';
 
         if (isRegister) {
           const { data, error } = await supabase.auth.signUp({
@@ -218,26 +245,17 @@
             password,
             options: { data: { username: username || email.split('@')[0] } }
           });
-          if (error) {
-            authMsg.style.color = '#f87171';
-            authMsg.innerText = error.message;
-            return;
-          }
-          authMsg.style.color = '#4ade80';
-          authMsg.innerText = data.session
-            ? 'Đăng ký thành công! Đang vào game...'
-            : 'Đăng ký thành công! Hãy bấm Đăng nhập ngay.';
+          if (error) { setAuthMessage(error.message); return; }
+          setAuthMessage(
+            data.session ? 'Đăng ký thành công! Đang vào game...' : 'Đăng ký thành công! Hãy bấm Đăng nhập ngay.',
+            false
+          );
         } else {
           const { error } = await supabase.auth.signInWithPassword({ email, password });
-          if (error) {
-            authMsg.style.color = '#f87171';
-            authMsg.innerText = error.message;
-            return;
-          }
+          if (error) { setAuthMessage(error.message); return; }
         }
       } catch (err) {
-        authMsg.style.color = '#f87171';
-        authMsg.innerText = 'Lỗi: ' + (err?.message || err);
+        setAuthMessage('Lỗi: ' + (err?.message || err));
       }
     };
 
@@ -260,42 +278,15 @@
         `Cần: ${rod ? rod.name : 'Tay không'} | Mồi: ${bait ? `${bait.name} (x${baitQty})` : 'Không dùng'}`;
     }
 
-    async function loadCatalogAndInventory() {
-      const [rodsRes, baitsRes, uRodsRes, uBaitsRes] = await Promise.all([
-        supabase.from('fishing_rods').select('*').order('price', { ascending: true }),
-        supabase.from('fishing_baits').select('*').order('price', { ascending: true }),
-        supabase.from('user_rods').select('rod_id').eq('user_id', currentUser.id),
-        supabase.from('user_baits').select('bait_id, quantity').eq('user_id', currentUser.id)
-      ]);
-      rodsCatalog = rodsRes.data || [];
-      baitsCatalog = baitsRes.data || [];
-      ownedRodIds = new Set((uRodsRes.data || []).map(r => r.rod_id));
-      baitQtyMap = new Map((uBaitsRes.data || []).map(b => [b.bait_id, b.quantity]));
-      renderProfileHUD();
-      renderShop();
-    }
-
-    async function loadProfile() {
-      const { data } = await supabase.from('profiles').select('*').eq('id', currentUser.id).single();
-      if (data) {
-        currentProfile = data;
-        renderProfileHUD();
-      }
-    }
-
     function renderShop() {
-      const rodsEl = document.getElementById('rods-list');
-      rodsEl.innerHTML = rodsCatalog.map(r => {
+      document.getElementById('rods-list').innerHTML = rodsCatalog.map(r => {
         const owned = ownedRodIds.has(r.id);
         const equipped = currentProfile?.equipped_rod_id === r.id;
-        let btnHtml = '';
-        if (equipped) {
-          btnHtml = `<button class="small-btn" style="background:#16a34a;" disabled>Đang dùng</button>`;
-        } else if (owned) {
-          btnHtml = `<button class="small-btn" onclick="window.__equipRod(${r.id})">Trang bị</button>`;
-        } else {
-          btnHtml = `<button class="small-btn" onclick="window.__buyRod(${r.id})">Mua (${r.price} vàng • Lv.${r.required_level})</button>`;
-        }
+        let btnHtml = equipped
+          ? `<button class="small-btn" style="background:#16a34a;" disabled>Đang dùng</button>`
+          : owned
+            ? `<button class="small-btn" onclick="window.__equipRod(${r.id})">Trang bị</button>`
+            : `<button class="small-btn" onclick="window.__buyRod(${r.id})">Mua (${r.price} vàng • Lv.${r.required_level})</button>`;
         return `
           <div class="shop-item">
             <div>
@@ -306,8 +297,7 @@
           </div>`;
       }).join('');
 
-      const baitsEl = document.getElementById('baits-list');
-      baitsEl.innerHTML = baitsCatalog.map(b => {
+      document.getElementById('baits-list').innerHTML = baitsCatalog.map(b => {
         const qty = baitQtyMap.get(b.id) || 0;
         const equipped = currentProfile?.equipped_bait_id === b.id && qty > 0;
         const packPrice = b.price * 5;
@@ -326,33 +316,10 @@
       }).join('');
     }
 
-    window.__buyRod = async (rodId) => {
-      const { data, error } = await supabase.rpc('buy_fishing_rod', { p_rod_id: rodId });
-      if (error) { alert(error.message); return; }
-      if (data?.profile) currentProfile = data.profile;
-      await loadCatalogAndInventory();
-    };
-
-    window.__equipRod = async (rodId) => {
-      const { data, error } = await supabase.rpc('equip_gear', { p_rod_id: rodId, p_bait_id: null });
-      if (error) { alert(error.message); return; }
-      if (data?.profile) currentProfile = data.profile;
-      await loadCatalogAndInventory();
-    };
-
-    window.__buyBait = async (baitId) => {
-      const { data, error } = await supabase.rpc('buy_fishing_bait', { p_bait_id: baitId, p_pack_qty: 5 });
-      if (error) { alert(error.message); return; }
-      if (data?.profile) currentProfile = data.profile;
-      await loadCatalogAndInventory();
-    };
-
-    window.__equipBait = async (baitId) => {
-      const { data, error } = await supabase.rpc('equip_gear', { p_rod_id: null, p_bait_id: baitId });
-      if (error) { alert(error.message); return; }
-      if (data?.profile) currentProfile = data.profile;
-      await loadCatalogAndInventory();
-    };
+    window.__buyRod = (rodId) => runGearRpc('buy_fishing_rod', { p_rod_id: rodId });
+    window.__equipRod = (rodId) => runGearRpc('equip_gear', { p_rod_id: rodId, p_bait_id: null });
+    window.__buyBait = (baitId) => runGearRpc('buy_fishing_bait', { p_bait_id: baitId, p_pack_qty: 5 });
+    window.__equipBait = (baitId) => runGearRpc('equip_gear', { p_rod_id: null, p_bait_id: baitId });
 
     document.getElementById('open-shop-btn').onclick = () => { shopModal.style.display = 'flex'; };
     document.getElementById('close-shop-btn').onclick = () => { shopModal.style.display = 'none'; };
@@ -374,13 +341,9 @@
 
       const renderList = (elId, arr, suffix) => {
         const el = document.getElementById(elId);
-        if (!arr || !arr.length) {
-          el.innerHTML = '<li>Chưa có dữ liệu</li>';
-          return;
-        }
-        el.innerHTML = arr.map(item =>
-          `<li><b>${item.username}</b>${item.fish_name ? ` (${item.fish_name})` : ''}: <b>${item.score}</b> ${suffix}</li>`
-        ).join('');
+        el.innerHTML = (!arr || !arr.length)
+          ? '<li>Chưa có dữ liệu</li>'
+          : arr.map(item => `<li><b>${item.username}</b>${item.fish_name ? ` (${item.fish_name})` : ''}: <b>${item.score}</b> ${suffix}</li>`).join('');
       };
 
       renderList('lb-biggest-fish', data.biggest_fish, 'kg');
@@ -409,8 +372,7 @@
         currentUser = session.user;
         authScreen.style.display = 'none';
         hud.style.display = 'flex';
-        await loadProfile();
-        await loadCatalogAndInventory();
+        await refreshPlayerData();
         await refreshTournament();
       } else {
         currentUser = null;
@@ -440,10 +402,9 @@
 
     const waterGeo = new THREE.PlaneGeometry(80, 80, 48, 48);
     waterGeo.rotateX(-Math.PI / 2);
-    const water = new THREE.Mesh(waterGeo, new THREE.MeshStandardMaterial({
+    scene.add(new THREE.Mesh(waterGeo, new THREE.MeshStandardMaterial({
       color: 0x0284c7, roughness: 0.25, metalness: 0.4, flatShading: true
-    }));
-    scene.add(water);
+    })));
 
     const dock = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.4, 6), new THREE.MeshStandardMaterial({ color: 0x78350f }));
     dock.position.set(0, 0.4, 6.5);
@@ -459,11 +420,10 @@
     bobber.visible = false;
     scene.add(bobber);
 
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0.8, 3.3, 2.7),
-      new THREE.Vector3(0, 0.1, -2)
-    ]);
-    const fishingLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xffffff }));
+    const fishingLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.8, 3.3, 2.7), new THREE.Vector3(0, 0.1, -2)]),
+      new THREE.LineBasicMaterial({ color: 0xffffff })
+    );
     fishingLine.visible = false;
     scene.add(fishingLine);
 
@@ -475,9 +435,9 @@
     const actionBtn = document.getElementById('action-btn');
     const statusMsg = document.getElementById('status-msg');
     const minigameBox = document.getElementById('minigame-box');
-    const mgCanvas = document.getElementById('minigame-canvas');
-    const ctx = mgCanvas.getContext('2d');
+    const ctx = document.getElementById('minigame-canvas').getContext('2d');
 
+    const bindHold = (el, val) => el.addEventListener(el === window ? 'mousedown' : 'touchstart', () => isHolding = val, { passive: true });
     window.addEventListener('mousedown', () => isHolding = true);
     window.addEventListener('mouseup', () => isHolding = false);
     window.addEventListener('touchstart', () => isHolding = true, { passive: true });
@@ -538,8 +498,7 @@
 
       function loop2D() {
         if (gameState !== 'MINIGAME') return;
-        barVel += isHolding ? -0.58 : 0.46;
-        barVel *= 0.9;
+        barVel = (barVel + (isHolding ? -0.58 : 0.46)) * 0.9;
         barY = Math.max(0, Math.min(300 - barH, barY + barVel));
 
         if (Math.abs(fishY - fishTargetY) < 8) fishTargetY = 20 + Math.random() * 250;
@@ -576,12 +535,9 @@
       gameState = 'SAVING';
       minigameBox.style.display = 'none';
       const { data, error } = await supabase.rpc('record_fish_catch', { p_fish_id: activeFish.id });
-      if (error) {
-        resetToIdle('Lỗi lưu DB: ' + error.message);
-        return;
-      }
+      if (error) { resetToIdle('Lỗi lưu DB: ' + error.message); return; }
       if (data?.profile) currentProfile = data.profile;
-      await loadCatalogAndInventory();
+      await refreshPlayerData();
       await refreshTournament();
       resetToIdle(`🎉 Câu được ${data.fish_name} (${data.weight}kg) +${data.earned_coins} vàng!`);
     }
