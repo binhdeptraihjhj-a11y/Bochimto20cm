@@ -56,7 +56,6 @@
     .lb-card li { margin-bottom: 2px; }
     .reward-banner { font-size: 11.5px; color: #4ade80; line-height: 1.35; }
 
-    /* Shop Modal */
     #shop-modal {
       position: fixed; inset: 0; z-index: 35; background: rgba(2, 6, 23, 0.8);
       display: none; align-items: center; justify-content: center; padding: 14px;
@@ -71,7 +70,6 @@
       padding: 10px 12px; margin-bottom: 8px; font-size: 12.5px;
     }
 
-    /* 2D Minigame */
     #minigame-box {
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       display: none; flex-direction: column; align-items: center; gap: 8px;
@@ -154,7 +152,6 @@
     </div>
   </div>
 
-  <!-- Shop Cần & Mồi -->
   <div id="shop-modal">
     <div class="shop-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -169,11 +166,16 @@
   </div>
 
   <script type="module">
-    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
-    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const SUPABASE_URL = 'https://thgmbvsglcndurkduqqp.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_R3kAqYQUlmaFwsspfT6USg_wStNbBf5';
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const authScreen = document.getElementById('auth-screen');
+    const authMsg = document.getElementById('auth-msg');
+    const hud = document.getElementById('hud');
+    const shopModal = document.getElementById('shop-modal');
 
     let currentUser = null;
     let currentProfile = null;
@@ -184,11 +186,6 @@
     let seasonEndsAt = null;
     let isRegister = false;
     let activeReelBonus = 1.0;
-
-    const authScreen = document.getElementById('auth-screen');
-    const authMsg = document.getElementById('auth-msg');
-    const hud = document.getElementById('hud');
-    const shopModal = document.getElementById('shop-modal');
 
     // --- AUTH ---
     document.getElementById('toggle-auth').onclick = () => {
@@ -201,24 +198,46 @@
     };
 
     document.getElementById('auth-submit').onclick = async () => {
-      const username = document.getElementById('username').value.trim();
-      const email = document.getElementById('email').value.trim();
-      const password = document.getElementById('password').value;
-      authMsg.style.color = '#f87171';
-      authMsg.innerText = 'Đang xử lý...';
+      try {
+        const username = document.getElementById('username').value.trim();
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value;
 
-      if (isRegister) {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { data: { username: username || email.split('@')[0] } }
-        });
-        if (error) { authMsg.innerText = error.message; return; }
-        authMsg.style.color = '#4ade80';
-        authMsg.innerText = 'Đăng ký thành công! Bạn có thể đăng nhập ngay.';
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) { authMsg.innerText = error.message; return; }
+        if (!email || !password) {
+          authMsg.style.color = '#f87171';
+          authMsg.innerText = 'Vui lòng nhập Email và Mật khẩu!';
+          return;
+        }
+
+        authMsg.style.color = '#38bdf8';
+        authMsg.innerText = 'Đang xử lý...';
+
+        if (isRegister) {
+          const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: { data: { username: username || email.split('@')[0] } }
+          });
+          if (error) {
+            authMsg.style.color = '#f87171';
+            authMsg.innerText = error.message;
+            return;
+          }
+          authMsg.style.color = '#4ade80';
+          authMsg.innerText = data.session
+            ? 'Đăng ký thành công! Đang vào game...'
+            : 'Đăng ký thành công! Hãy bấm Đăng nhập ngay.';
+        } else {
+          const { error } = await supabase.auth.signInWithPassword({ email, password });
+          if (error) {
+            authMsg.style.color = '#f87171';
+            authMsg.innerText = error.message;
+            return;
+          }
+        }
+      } catch (err) {
+        authMsg.style.color = '#f87171';
+        authMsg.innerText = 'Lỗi: ' + (err?.message || err);
       }
     };
 
